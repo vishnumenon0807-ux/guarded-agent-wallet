@@ -1,0 +1,10 @@
+cache/
+out/
+broadcast/
+.env
+
+agent/.venv/
+agent/__pycache__/
+agent/deployment.json
+agent/inbox/
+agent/runs/
