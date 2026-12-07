@@ -8,3 +8,4 @@ agent/__pycache__/
 agent/deployment.json
 agent/inbox/
 agent/runs/
+agent/desk.json

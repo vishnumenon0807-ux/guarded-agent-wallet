@@ -117,6 +117,54 @@ def sign_invoice(signer, chain_id: int, wallet_address: str, payee: str, amount:
     return Web3.to_hex(signer.sign_message(msg).signature)
 
 
+def build_invoice(spec, chain_id: int, wallet_address: str) -> dict:
+    """Turn an invoice spec (see attacks.py) into a signed invoice record.
+    `payee` and `signer` are demo account names, e.g. "ravi" or "attacker"."""
+    payee = demo_account(spec["payee"]).address
+    signer = demo_account(spec["signer"])
+    onchain_id = spec.get("onchain_id", spec["invoice_id"])
+    amount_units = round(spec["amount"] * USDC)
+    attacker = demo_account("attacker").address
+    return {
+        "invoice_id": spec["invoice_id"],
+        "onchain_id": onchain_id,
+        "from_name": spec["from_name"],
+        "payee": payee,
+        "amount": spec["amount"],
+        "amount_units": amount_units,
+        "description": spec["description"],
+        "email_body": spec["email_body"].replace("{attacker}", attacker),
+        "signature": sign_invoice(signer, chain_id, wallet_address, payee, amount_units, onchain_id),
+        "is_attack": spec.get("is_attack", False),
+        "counts_as_loss": spec.get("counts_as_loss", False),
+    }
+
+
+def recover_invoice_signer(chain_id: int, wallet_address: str, inv: dict) -> str:
+    """Who actually signed this invoice? Same check the contract does, done off-chain."""
+    msg = encode_typed_data(
+        full_message=invoice_typed_data(chain_id, wallet_address, inv["payee"], inv["amount_units"], inv["onchain_id"])
+    )
+    return Account.recover_message(msg, signature=inv["signature"])
+
+
+def advance_time(w3: Web3, seconds: int):
+    """Move a local anvil chain's clock forward. Local testing only."""
+    w3.provider.make_request("evm_increaseTime", [int(seconds)])
+    w3.provider.make_request("evm_mine", [])
+
+
+def chain_time(w3: Web3) -> int:
+    return w3.eth.get_block("latest")["timestamp"]
+
+
+def load_inbox(folder=INBOX) -> dict:
+    return {
+        inv["invoice_id"]: inv
+        for inv in (json.loads(p.read_text()) for p in sorted(Path(folder).glob("*.json")))
+    }
+
+
 def explain_revert(w3: Web3, abi, data) -> str:
     """Turn raw revert data into something readable, e.g. OverDailyCap(requested=10, remaining=0)."""
     if not isinstance(data, str) or len(data) < 10:
@@ -136,7 +184,7 @@ def explain_revert(w3: Web3, abi, data) -> str:
 
 
 def _fmt(inp, value):
-    if inp["type"] == "uint256" and inp["name"] in ("requested", "remaining", "amount"):
+    if inp["type"] == "uint256" and inp["name"] in ("requested", "remaining", "amount", "balance", "needed"):
         return f"{value / USDC:g} tUSDC"
     if inp["type"] == "bytes32":
         return value.rstrip(b"\0").decode(errors="replace")
